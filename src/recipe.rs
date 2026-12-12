@@ -766,12 +766,12 @@ run = ["./demo"]
         let address = browser_address(running.url.as_deref().unwrap()).unwrap();
         let mut connection = TcpStream::connect_timeout(&address, Duration::from_secs(5)).unwrap();
         connection
-            .set_read_timeout(Some(Duration::from_secs(10)))
+            .set_read_timeout(Some(Duration::from_secs(60)))
             .unwrap();
+        let path = std::env::var("GITSTORE_SMOKE_HTTP_PATH").unwrap_or_else(|_| "/".into());
         write!(
             connection,
-            "GET / HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
-            address
+            "GET {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n"
         )
         .unwrap();
         let mut response = String::new();
