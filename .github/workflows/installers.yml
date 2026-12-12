@@ -70,7 +70,7 @@ jobs:
         run: |
           sudo apt-get install -y ./dist/gitstore_*_amd64.deb
           version=$(dpkg-query -W -f='${Version}' gitstore)
-          test "$(gitstore --version)" = "Gitstore $version"
+          test "$(gitstore --version)" = "Gitstore ${version/\~/-}"
           test -s /usr/share/doc/gitstore/copyright
           status=0
           xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 timeout --kill-after=3s 6s gitstore || status=$?

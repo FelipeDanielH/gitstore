@@ -76,6 +76,7 @@ pub struct Settings {
     pub account: String,
     pub repos: Vec<Repo>,
     pub local: BTreeMap<u64, Local>,
+    pub update_channel: crate::updates::Channel,
 }
 
 impl Default for Settings {
@@ -102,6 +103,7 @@ impl Default for Settings {
             account: String::new(),
             repos: Vec::new(),
             local: BTreeMap::new(),
+            update_channel: crate::updates::Channel::default(),
         }
     }
 }

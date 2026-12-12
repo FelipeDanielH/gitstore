@@ -3,6 +3,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 version=${1:?Provide the package version}
+package_version=${version/-/\~}
 package=$(mktemp -d)
 trap 'rm -rf -- "$package"' EXIT
 
@@ -13,7 +14,7 @@ install -Dm644 dist/THIRD-PARTY-NOTICES.txt "$package/usr/share/doc/gitstore/cop
 mkdir -p "$package/DEBIAN"
 cat > "$package/DEBIAN/control" <<EOF
 Package: gitstore
-Version: $version
+Version: $package_version
 Section: devel
 Priority: optional
 Architecture: amd64

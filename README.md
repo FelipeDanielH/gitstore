@@ -11,6 +11,10 @@ Descarga el instalador de tu sistema desde [GitHub Releases](https://github.com/
 - **Windows 10 y 11, x64.** Ejecuta `Gitstore-0.1.0-windows-x64-setup.exe`. El instalador crea el acceso del menú Inicio para tu usuario. Para conectar GitHub, instala [Git para Windows](https://git-scm.com/download/win) y [GitHub CLI](https://cli.github.com/) si aún no los tienes.
 - **Ubuntu 24.04, amd64.** Desde la carpeta de descarga, ejecuta `sudo apt install ./gitstore_0.1.0_amd64.deb`. APT instala las dependencias y Gitstore aparece en el menú de aplicaciones.
 
+En **Configuración → Actualizaciones de Gitstore** puedes elegir **Estable** o **Beta**. Estable solo ofrece versiones finales. Beta también incluye versiones de prueba. **Buscar actualizaciones** consulta GitHub Releases sin usar tu sesión y ofrece el instalador compatible en el navegador. Cambiar de canal nunca instala una versión anterior.
+
+Para distribuir una beta, usa una versión como `0.2.0-beta.1` en Cargo, genera los instaladores con el flujo **Installers** y publica sus archivos bajo el tag `v0.2.0-beta.1`, marcado como *pre-release* en GitHub. Conserva los nombres que genera el flujo para que Gitstore pueda localizar los instaladores.
+
 ## Inicio rápido
 
 1. Abre Gitstore. Si GitHub CLI ya tiene una sesión, verás el catálogo. Si no, usa **Iniciar sesión** y autoriza en el navegador.

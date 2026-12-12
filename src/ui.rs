@@ -1,5 +1,6 @@
 use crate::backend::{self, CopyStatus, Repo, Settings, Target};
 use crate::recipe::{self, Recipe, Running};
+use crate::updates::{self, AvailableUpdate, Channel};
 use eframe::egui::{
     self, Align, Button, Color32, Context, Frame, Layout, Margin, RichText, ScrollArea, TextEdit,
     Ui, Visuals,
@@ -20,7 +21,14 @@ enum Done {
     RequirementsChecked(u64, String, backend::Result<String>),
     RecipeStarted(u64, Running, String),
     RecipeStopped(u64, Running, backend::Result<()>),
+    UpdateChecked(backend::Result<Option<AvailableUpdate>>),
     Message(String),
+}
+
+enum UpdateCheck {
+    Idle,
+    Checking,
+    Complete(backend::Result<Option<AvailableUpdate>>),
 }
 
 struct RepoDetails {
@@ -124,6 +132,7 @@ pub struct App {
     show_settings: bool,
     settings_library: String,
     settings_cargo: String,
+    update_check: UpdateCheck,
     show_log: bool,
     folder_input: String,
     release: bool,
@@ -174,6 +183,7 @@ impl App {
             show_settings: false,
             settings_library: String::new(),
             settings_cargo: String::new(),
+            update_check: UpdateCheck::Idle,
             show_log: false,
             folder_input: String::new(),
             release: true,
@@ -274,6 +284,9 @@ impl App {
     fn complete(&mut self, result: backend::Result<Done>) {
         match result {
             Err(err) => {
+                if matches!(self.update_check, UpdateCheck::Checking) {
+                    self.update_check = UpdateCheck::Complete(Err(err.clone()));
+                }
                 self.status = err;
                 self.error = true;
                 self.show_log = true;
@@ -363,6 +376,15 @@ impl App {
                     self.complete(Err(err));
                 }
             },
+            Ok(Done::UpdateChecked(result)) => {
+                self.status = match &result {
+                    Ok(Some(update)) => format!("Gitstore {} disponible.", update.version),
+                    Ok(None) => "Gitstore está al día para este canal.".into(),
+                    Err(err) => err.clone(),
+                };
+                self.error = result.is_err();
+                self.update_check = UpdateCheck::Complete(result);
+            }
             Ok(Done::Message(message)) => self.status = message,
         }
     }
@@ -436,6 +458,69 @@ impl App {
                 });
             });
         });
+    }
+
+    fn update_settings(&mut self, ui: &mut Ui, ctx: &Context) {
+        ui.separator();
+        ui.heading("Actualizaciones de Gitstore");
+        ui.label(format!("Versión instalada · {}", updates::CURRENT_VERSION));
+        let mut channel = self.settings.update_channel;
+        let checking = matches!(self.update_check, UpdateCheck::Checking);
+        ui.add_enabled_ui(!checking, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Canal");
+                ui.selectable_value(&mut channel, Channel::Stable, "Estable");
+                ui.selectable_value(&mut channel, Channel::Beta, "Beta");
+            });
+        });
+        if channel != self.settings.update_channel {
+            self.settings.update_channel = channel;
+            self.update_check = UpdateCheck::Idle;
+            self.save();
+        }
+        ui.weak(match channel {
+            Channel::Stable => "Recibe versiones finales.",
+            Channel::Beta => "Recibe versiones de prueba y versiones finales.",
+        });
+        if ui
+            .add_enabled(self.worker.is_none(), Button::new("Buscar actualizaciones"))
+            .clicked()
+        {
+            self.update_check = UpdateCheck::Checking;
+            self.start(ctx, "Buscando actualizaciones de Gitstore", move || {
+                Ok(Done::UpdateChecked(updates::check(channel)))
+            });
+        }
+        match &self.update_check {
+            UpdateCheck::Idle => {}
+            UpdateCheck::Checking => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Consultando GitHub Releases…");
+                });
+            }
+            UpdateCheck::Complete(Ok(None)) => {
+                ui.label("No hay una versión superior en este canal.");
+            }
+            UpdateCheck::Complete(Ok(Some(update))) => {
+                ui.strong(format!("Versión {} disponible", update.version));
+                ui.horizontal(|ui| {
+                    if ui.button("Descargar actualización").clicked() {
+                        ctx.open_url(egui::OpenUrl::new_tab(&update.installer_url));
+                    }
+                    ui.hyperlink_to("Notas de la versión", &update.release_url);
+                });
+                if cfg!(windows) {
+                    ui.weak("Cierra Gitstore antes de abrir el instalador descargado.");
+                } else {
+                    ui.weak("Cierra Gitstore e instala el paquete desde la carpeta de descargas.");
+                    ui.monospace(format!("sudo apt install ./{}", update.installer_name));
+                }
+            }
+            UpdateCheck::Complete(Err(err)) => {
+                ui.colored_label(Color32::LIGHT_RED, err);
+            }
+        }
     }
 
     fn sidebar(&mut self, ui: &mut Ui) {
@@ -1326,6 +1411,7 @@ impl eframe::App for App {
                     if ui.button("Guardar").clicked() {
                         save = true;
                     }
+                    self.update_settings(ui, ctx);
                 });
             if save {
                 if PathBuf::from(self.settings_library.trim()).is_absolute()

@@ -5,6 +5,7 @@ mod backend;
 mod readme_web;
 mod recipe;
 mod ui;
+mod updates;
 
 fn main() -> eframe::Result {
     if std::env::args_os()
