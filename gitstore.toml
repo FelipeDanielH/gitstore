@@ -1,0 +1,27 @@
+version = 1
+platforms = ["windows","linux"]
+notes = "En Windows se necesita la cadena de compilación MSVC con el SDK para incluir el icono. El catálogo usa Git y GitHub CLI."
+
+[[requirements]]
+name = "Cargo"
+check = ["cargo","--version"]
+stages = ["build"]
+
+[[requirements]]
+name = "Git"
+check = ["git","--version"]
+stages = ["run"]
+
+[[requirements]]
+name = "GitHub CLI"
+check = ["gh","--version"]
+stages = ["run"]
+
+[pipeline]
+build = [["cargo","build","--release","--locked"]]
+run = ["./target/release/gitstore"]
+outputs = ["target/release/gitstore"]
+
+[windows]
+run = ["./target/release/gitstore.exe"]
+outputs = ["target/release/gitstore.exe"]

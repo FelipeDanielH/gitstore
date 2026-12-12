@@ -1,0 +1,149 @@
+:root {
+  color-scheme: dark;
+  scrollbar-color: #45546e #0d1521;
+  scrollbar-width: thin;
+  --background: #0d1521;
+  --surface: #121b29;
+  --subtle: #182435;
+  --border: #354259;
+  --rule: #29374b;
+  --text: #e8eef7;
+  --muted: #a8b7ca;
+  --accent: #8fe1c4;
+  --link: #91c4ff;
+  font: 16px/1.6 system-ui, -apple-system, "Segoe UI", "Segoe UI Emoji", sans-serif;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+main {
+  width: min(100% - clamp(28px, 5vw, 64px), 1040px);
+  margin: clamp(16px, 3vw, 28px) auto 40px;
+}
+
+.reader {
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.reader-header {
+  display: flex;
+  align-items: center;
+  min-height: 45px;
+  padding: 8px clamp(16px, 4vw, 32px);
+  border-bottom: 1px solid var(--border);
+  background: #172132;
+  color: var(--muted);
+}
+
+.reader-header span {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--text);
+  font-size: .8125rem;
+  font-weight: 650;
+}
+
+.reader-header span::before {
+  content: "";
+  width: 3px;
+  height: 17px;
+  border-radius: 4px;
+  background: var(--accent);
+}
+
+.document { padding: clamp(16px, 4vw, 36px); }
+.document .markdown-body,
+.document .entry-content { min-width: 0; max-width: none; }
+.document > :first-child,
+.markdown-body > :first-child,
+.document .markdown-heading:first-child > :is(h1, h2, h3, h4, h5, h6) { margin-top: 0; }
+.document .anchor:empty { display: none; }
+
+.document h1, .document h2, .document h3, .document h4,
+.document h5, .document h6 {
+  margin: 1.35em 0 .6em;
+  color: var(--text);
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+.document h1 { font-size: clamp(1.65rem, 4vw, 2.12rem); }
+.document h2 { font-size: clamp(1.34rem, 3.2vw, 1.56rem); }
+.document h3 { font-size: 1.18rem; }
+.document h4 { font-size: 1rem; }
+.document h5, .document h6 { font-size: .9rem; }
+
+.document h1, .document h2 {
+  border-bottom: 1px solid var(--rule);
+  padding-bottom: .34em;
+}
+
+.document p, .document ul, .document ol, .document dl,
+.document blockquote, .document pre, .document table, .document details {
+  margin: 0 0 1rem;
+}
+
+.document ul, .document ol { padding-inline-start: 1.85em; }
+.document li + li { margin-top: .2em; }
+.document li > p { margin-bottom: .35em; }
+.document li > ul, .document li > ol { margin-bottom: 0; }
+.document strong { font-weight: 650; }
+.document a { color: var(--link); text-underline-offset: .16em; }
+.document a:focus-visible, .document summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.document hr { border: 0; border-top: 1px solid var(--border); margin: 1.75rem 0; }
+
+.document :is(code, pre, kbd, samp) {
+  font-family: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  font-size: .87em;
+}
+
+.document :not(pre) > code, .document kbd {
+  background: var(--subtle);
+  padding: .12em .37em;
+  border-radius: 4px;
+}
+
+.document pre {
+  padding: 14px 17px;
+  border-radius: 6px;
+  background: var(--background);
+  border: 1px solid var(--rule);
+  line-height: 1.6;
+  white-space: pre;
+  overflow: auto;
+  overflow-wrap: normal;
+  tab-size: 4;
+}
+
+.document pre code { padding: 0; background: none; font-size: inherit; }
+.document .pl-c { color: var(--muted); }
+.document .pl-c1, .document .pl-sr { color: #92c4fd; }
+.document .pl-s, .document .pl-pds { color: #a6dcb6; }
+.document .pl-k { color: #ffab9e; }
+.document .pl-en, .document .pl-e { color: #d6bbff; }
+
+.document blockquote {
+  border-inline-start: 3px solid var(--border);
+  padding: .18rem 1rem;
+  color: var(--muted);
+}
+.document blockquote > :last-child { margin-bottom: 0; }
+.document img { max-width: 100%; height: auto; vertical-align: middle; }
+.document table { display: block; max-width: 100%; overflow: auto; border-collapse: collapse; }
+.document th, .document td { border: 1px solid var(--border); padding: .38em .82em; }
+.document th, .document tr:nth-child(even) { background: var(--subtle); }
+.document summary { cursor: pointer; font-weight: 600; }

@@ -1,0 +1,19 @@
+[package]
+name = "gitstore"
+version = "0.2.0"
+edition = "2024"
+
+[dependencies]
+eframe = { version = "0.33.3", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+egui_commonmark = { version = "0.22", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+url = "2"
+
+[target.'cfg(windows)'.dependencies]
+ammonia = "4"
+wry = { version = "0.58.2", default-features = false }
+
+[build-dependencies]
+winresource = "0.1"
