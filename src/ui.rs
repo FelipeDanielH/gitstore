@@ -104,6 +104,12 @@ enum RepoSettingsPage {
     Launch,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SettingsPage {
+    General,
+    Updates,
+}
+
 impl RepoSettingsPage {
     fn title(self) -> &'static str {
         match self {
@@ -130,6 +136,8 @@ pub struct App {
     status: String,
     error: bool,
     show_settings: bool,
+    settings_page: SettingsPage,
+    settings_error: Option<String>,
     settings_library: String,
     settings_cargo: String,
     update_check: UpdateCheck,
@@ -144,6 +152,8 @@ pub struct App {
     readme_reader: crate::readme_web::Reader,
     #[cfg(windows)]
     readme_area: Option<egui::Rect>,
+    #[cfg(windows)]
+    readme_dialogs: Vec<egui::Rect>,
     repo_settings_page: Option<RepoSettingsPage>,
     requirements_reports: BTreeMap<u64, RequirementsReport>,
     running: BTreeMap<u64, Running>,
@@ -181,6 +191,8 @@ impl App {
             status: status.unwrap_or_default(),
             error: false,
             show_settings: false,
+            settings_page: SettingsPage::General,
+            settings_error: None,
             settings_library: String::new(),
             settings_cargo: String::new(),
             update_check: UpdateCheck::Idle,
@@ -195,6 +207,8 @@ impl App {
             readme_reader: crate::readme_web::Reader::default(),
             #[cfg(windows)]
             readme_area: None,
+            #[cfg(windows)]
+            readme_dialogs: Vec::new(),
             repo_settings_page: None,
             requirements_reports: BTreeMap::new(),
             running: BTreeMap::new(),
@@ -432,11 +446,10 @@ impl App {
                 ui.label(RichText::new("Biblioteca de GitHub").size(15.0).color(MUTED));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.button("Configuración").clicked() {
-                        self.show_settings = !self.show_settings;
-                            if self.show_settings {
-                                self.settings_library = self.settings.library.clone();
-                                self.settings_cargo = self.settings.cargo.clone();
-                            }
+                        self.show_settings = true;
+                        self.settings_error = None;
+                        self.settings_library = self.settings.library.clone();
+                        self.settings_cargo = self.settings.cargo.clone();
                     }
                     let idle = self.worker.is_none();
                     let account = if self.settings.account.is_empty() { "Iniciar sesión" } else { "Cambiar sesión" };
@@ -461,8 +474,6 @@ impl App {
     }
 
     fn update_settings(&mut self, ui: &mut Ui, ctx: &Context) {
-        ui.separator();
-        ui.heading("Actualizaciones de Gitstore");
         ui.label(format!("Versión instalada · {}", updates::CURRENT_VERSION));
         let mut channel = self.settings.update_channel;
         let checking = matches!(self.update_check, UpdateCheck::Checking);
@@ -758,7 +769,7 @@ impl App {
             });
         ui.separator();
         self.repo_readme(ui, &repo);
-        if self.repo_settings_page.is_some() && self.approval.is_none() {
+        if self.repo_settings_page.is_some() && self.approval.is_none() && !self.show_settings {
             self.show_repo_settings(ctx, &repo, &folder, installed);
         }
     }
@@ -773,87 +784,107 @@ impl App {
         let Some(mut page) = self.repo_settings_page else {
             return;
         };
-        let screen = ctx.content_rect();
-        let width = (screen.width() - 48.0).min(780.0);
-        let height = (screen.height() - 120.0).min(410.0);
-        let sidebar_width = 212.0;
-        let mut close = false;
-        let modal = egui::Modal::new(egui::Id::new("repo-settings"))
-            .frame(
-                Frame::popup(&ctx.style())
-                    .fill(Color32::from_rgb(20, 28, 40))
-                    .inner_margin(0),
-            )
-            .show(ctx, |ui| {
-                ui.set_width(width);
-                Frame::new()
-                    .fill(PANEL)
-                    .inner_margin(Margin::symmetric(16, 8))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.strong("Ajustes del repositorio");
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                close = ui.button("Cerrar").clicked();
-                            });
-                        });
-                    });
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    Frame::new().fill(PANEL).inner_margin(12).show(ui, |ui| {
-                        ui.vertical(|ui| {
-                            ui.set_width(sidebar_width - 24.0);
-                            ui.set_min_height(height - 24.0);
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(&repo.name).size(16.0).strong().color(ACCENT),
-                                )
-                                .truncate(),
-                            );
-                            ui.add_space(10.0);
-                            for item in [
-                                RepoSettingsPage::Local,
-                                RepoSettingsPage::Requirements,
-                                RepoSettingsPage::Launch,
-                            ] {
-                                let button = Button::new(item.title())
-                                    .selected(page == item)
-                                    .min_size(egui::vec2(ui.available_width(), 34.0));
-                                if ui.add(button).clicked() {
-                                    page = item;
-                                }
-                            }
-                        });
-                    });
+        let pages = [
+            RepoSettingsPage::Local,
+            RepoSettingsPage::Requirements,
+            RepoSettingsPage::Launch,
+        ]
+        .map(|page| (page, page.title()));
+        let (close, rect) = settings_dialog(
+            ctx,
+            egui::Id::new(("repo-settings", repo.id)),
+            "Ajustes del repositorio",
+            &repo.name,
+            &mut page,
+            &pages,
+            |ui, page| match page {
+                RepoSettingsPage::Local => {
+                    self.repo_copy_settings(ui, ctx, repo, folder, installed)
+                }
+                RepoSettingsPage::Requirements => {
+                    self.repo_requirements(ui, ctx, repo, folder, installed)
+                }
+                RepoSettingsPage::Launch => {
+                    self.repo_launch_settings(ui, ctx, repo, folder, installed)
+                }
+            },
+        );
+        self.track_readme_dialog(rect);
+        self.repo_settings_page = (!close).then_some(page);
+    }
+
+    fn show_general_settings(&mut self, ctx: &Context) {
+        let mut page = self.settings_page;
+        let mut saved = false;
+        let (close, rect) = settings_dialog(
+            ctx,
+            egui::Id::new("global-settings"),
+            "Configuración",
+            "Gitstore",
+            &mut page,
+            &[
+                (SettingsPage::General, "General"),
+                (SettingsPage::Updates, "Actualizaciones"),
+            ],
+            |ui, page| match page {
+                SettingsPage::General => {
                     Frame::new()
-                        .inner_margin(Margin::symmetric(20, 14))
+                        .fill(PANEL)
+                        .inner_margin(12)
+                        .corner_radius(4)
                         .show(ui, |ui| {
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.x = 10.0;
-                                ui.set_width(width - sidebar_width - 40.0);
-                                ui.heading(RichText::new(page.title()).size(22.0).strong());
-                                ui.add_space(6.0);
-                                ScrollArea::vertical()
-                                    .id_salt((repo.id, page.title()))
-                                    .max_height(height - 72.0)
-                                    .auto_shrink([false, true])
-                                    .show(ui, |ui| match page {
-                                        RepoSettingsPage::Local => self
-                                            .repo_copy_settings(ui, ctx, repo, folder, installed),
-                                        RepoSettingsPage::Requirements => {
-                                            self.repo_requirements(ui, ctx, repo, folder, installed)
-                                        }
-                                        RepoSettingsPage::Launch => self
-                                            .repo_launch_settings(ui, ctx, repo, folder, installed),
-                                    });
-                            });
+                            ui.strong("Carpeta para nuevos clones");
+                            ui.add(
+                                TextEdit::singleline(&mut self.settings_library)
+                                    .desired_width(ui.available_width()),
+                            );
+                            ui.add_space(4.0);
+                            ui.strong("Ruta de Cargo");
+                            ui.add(
+                                TextEdit::singleline(&mut self.settings_cargo)
+                                    .desired_width(ui.available_width()),
+                            );
                         });
-                });
-            });
-        if close || modal.should_close() {
-            self.repo_settings_page = None;
-        } else {
-            self.repo_settings_page = Some(page);
+                    if ui
+                        .add(Button::new("Guardar cambios").min_size(egui::vec2(140.0, 32.0)))
+                        .clicked()
+                    {
+                        if PathBuf::from(self.settings_library.trim()).is_absolute()
+                            && !self.settings_cargo.trim().is_empty()
+                        {
+                            self.settings.library = self.settings_library.trim().into();
+                            self.settings.cargo = self.settings_cargo.trim().into();
+                            self.save();
+                            self.settings_error = None;
+                            saved = true;
+                        } else {
+                            self.settings_error = Some(
+                                "Indica una carpeta absoluta y un comando o ruta de Cargo.".into(),
+                            );
+                        }
+                    }
+                    if let Some(error) = &self.settings_error {
+                        ui.colored_label(Color32::LIGHT_RED, error);
+                    }
+                }
+                SettingsPage::Updates => self.update_settings(ui, ctx),
+            },
+        );
+        self.track_readme_dialog(rect);
+        self.settings_page = page;
+        self.show_settings = !(close || saved);
+        if saved {
+            ctx.request_repaint();
         }
+    }
+
+    fn track_readme_dialog(&mut self, rect: egui::Rect) {
+        #[cfg(windows)]
+        {
+            self.readme_dialogs.push(rect);
+        }
+        #[cfg(not(windows))]
+        let _ = rect;
     }
 
     fn repo_readme(&mut self, ui: &mut Ui, repo: &Repo) {
@@ -925,9 +956,6 @@ impl App {
     fn reserve_web_readme(&mut self, ui: &mut Ui) -> bool {
         #[cfg(windows)]
         if self.readme_reader.available()
-            && !self.show_settings
-            && self.repo_settings_page.is_none()
-            && self.approval.is_none()
             && self
                 .repo_details
                 .as_ref()
@@ -1299,22 +1327,29 @@ impl App {
             return;
         };
         let mut accepted = false;
-        let mut open = true;
-        egui::Window::new("Revisar receta")
-            .open(&mut open)
-            .collapsible(false)
-            .show(ctx, |ui| {
-                ui.label(format!("Comandos de {}", repo.full_name()));
-                ScrollArea::vertical()
-                    .max_height(300.0)
-                    .show(ui, |ui| ui.monospace(recipe.commands()));
-                let label = if *action == Action::CheckRequirements {
-                    "Autorizar receta y comprobar requisitos"
-                } else {
-                    "Autorizar y ejecutar"
-                };
+        let mut canceled = false;
+        let modal = layered_modal(ctx, egui::Id::new("recipe-approval")).show(ctx, |ui| {
+            ui.set_max_width(560.0);
+            ui.heading("Revisar receta");
+            ui.label(format!("Comandos de {}", repo.full_name()));
+            ScrollArea::vertical()
+                .max_height(300.0)
+                .show(ui, |ui| ui.monospace(recipe.commands()));
+            let label = if *action == Action::CheckRequirements {
+                "Autorizar receta y comprobar requisitos"
+            } else {
+                "Autorizar y ejecutar"
+            };
+            ui.horizontal_wrapped(|ui| {
                 accepted = ui.button(label).clicked();
+                canceled = ui.button("Cancelar").clicked();
             });
+        });
+        self.track_readme_dialog(modal.response.rect);
+        let close = canceled || modal.should_close();
+        if accepted || close {
+            ctx.request_repaint();
+        }
         if accepted {
             if let Some((action, repo, folder, recipe)) = self.approval.take() {
                 self.settings
@@ -1325,7 +1360,7 @@ impl App {
                 self.save();
                 self.use_recipe(ctx, action, repo, folder, recipe);
             }
-        } else if !open {
+        } else if close {
             self.approval = None;
         }
     }
@@ -1337,6 +1372,7 @@ impl eframe::App for App {
         #[cfg(windows)]
         {
             self.readme_area = None;
+            self.readme_dialogs.clear();
         }
         self.running.retain(|_, run| !run.exited());
         if !self.running.is_empty() {
@@ -1396,38 +1432,8 @@ impl eframe::App for App {
                 });
             }
         });
-        if self.show_settings {
-            let mut open = true;
-            let mut save = false;
-            egui::Window::new("Configuración")
-                .open(&mut open)
-                .collapsible(false)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    ui.label("Carpeta para nuevos clones");
-                    ui.add(TextEdit::singleline(&mut self.settings_library).desired_width(380.0));
-                    ui.label("Ruta de Cargo");
-                    ui.add(TextEdit::singleline(&mut self.settings_cargo).desired_width(380.0));
-                    if ui.button("Guardar").clicked() {
-                        save = true;
-                    }
-                    self.update_settings(ui, ctx);
-                });
-            if save {
-                if PathBuf::from(self.settings_library.trim()).is_absolute()
-                    && !self.settings_cargo.trim().is_empty()
-                {
-                    self.settings.library = self.settings_library.trim().into();
-                    self.settings.cargo = self.settings_cargo.trim().into();
-                    self.save();
-                    open = false;
-                } else {
-                    self.status =
-                        "Indica una carpeta absoluta y un comando o ruta de Cargo.".into();
-                    self.error = true;
-                }
-            }
-            self.show_settings = open;
+        if self.show_settings && self.approval.is_none() {
+            self.show_general_settings(ctx);
         }
         self.show_approval(ctx);
         #[cfg(windows)]
@@ -1437,20 +1443,118 @@ impl eframe::App for App {
                     .as_ref()
                     .and_then(|details| details.web_document.as_deref()),
             );
-            self.readme_reader.display(
-                _frame,
-                ctx,
-                if self.approval.is_some()
-                    || self.show_settings
-                    || self.repo_settings_page.is_some()
-                {
-                    None
-                } else {
-                    area
-                },
-            );
+            if !self.readme_dialogs.is_empty() && egui::Popup::is_any_open(ctx) {
+                let layers = ctx.memory(|memory| memory.areas().visible_layer_ids());
+                self.readme_dialogs.extend(
+                    layers
+                        .into_iter()
+                        .filter(|layer| egui::Popup::is_id_open(ctx, layer.id))
+                        .filter_map(|layer| ctx.memory(|memory| memory.area_rect(layer.id))),
+                );
+            }
+            self.readme_reader
+                .display(_frame, ctx, area, &self.readme_dialogs);
         }
     }
+}
+
+fn layered_modal(ctx: &Context, id: egui::Id) -> egui::Modal {
+    egui::Modal::new(id)
+        .backdrop_color(Color32::TRANSPARENT)
+        .frame(
+            Frame::popup(&ctx.style())
+                .fill(Color32::from_rgb(20, 28, 40))
+                .corner_radius(0)
+                .shadow(egui::epaint::Shadow::NONE),
+        )
+}
+
+fn settings_dialog<Page: Copy + PartialEq>(
+    ctx: &Context,
+    id: egui::Id,
+    title: &str,
+    sidebar_title: &str,
+    page: &mut Page,
+    pages: &[(Page, &str)],
+    content: impl FnOnce(&mut Ui, Page),
+) -> (bool, egui::Rect) {
+    let screen = ctx.content_rect();
+    let width = (screen.width() - 48.0).min(780.0);
+    let height = (screen.height() - 120.0).min(410.0);
+    let sidebar_width = 212.0;
+    let mut close = false;
+    let modal = layered_modal(ctx, id)
+        .frame(
+            Frame::new()
+                .fill(Color32::from_rgb(20, 28, 40))
+                .stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(55, 71, 88))),
+        )
+        .show(ctx, |ui| {
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            Frame::new()
+                .fill(PANEL)
+                .inner_margin(Margin::symmetric(16, 8))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.strong(title);
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            close = ui.button("Cerrar").clicked();
+                        });
+                    });
+                });
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                Frame::new().fill(PANEL).inner_margin(12).show(ui, |ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(sidebar_width - 24.0);
+                        ui.set_min_height(height - 24.0);
+                        ui.spacing_mut().item_spacing.y = 5.0;
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(sidebar_title)
+                                    .size(16.0)
+                                    .strong()
+                                    .color(ACCENT),
+                            )
+                            .truncate(),
+                        );
+                        ui.add_space(9.0);
+                        for &(item, label) in pages {
+                            let selected = *page == item;
+                            let button = Button::new(RichText::new(label).size(14.0))
+                                .selected(selected)
+                                .min_size(egui::vec2(ui.available_width(), 34.0));
+                            if ui.add(button).clicked() {
+                                *page = item;
+                            }
+                        }
+                    });
+                });
+                Frame::new()
+                    .inner_margin(Margin::symmetric(20, 14))
+                    .show(ui, |ui| {
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing = egui::vec2(10.0, 9.0);
+                            ui.set_width(width - sidebar_width - 40.0);
+                            if let Some((_, label)) = pages.iter().find(|(item, _)| item == page) {
+                                ui.heading(RichText::new(*label).size(22.0).strong());
+                                ui.add_space(6.0);
+                                ScrollArea::vertical()
+                                    .id_salt((id, label))
+                                    .max_height(height - 72.0)
+                                    .auto_shrink([false, true])
+                                    .show(ui, |ui| content(ui, *page));
+                            }
+                        });
+                    });
+            });
+        });
+    let closed = close || modal.should_close();
+    if closed {
+        ctx.request_repaint();
+    }
+    (closed, modal.response.rect)
 }
 
 fn changed_log(ui: &mut Ui, open: &mut bool) {

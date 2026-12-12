@@ -1,8 +1,15 @@
 use crate::backend::Repo;
 use eframe::egui;
 use std::collections::HashSet;
+use windows::Win32::{
+    Foundation::HWND,
+    Graphics::Gdi::{
+        CombineRgn, CreateRectRgn, DeleteObject, HGDIOBJ, HRGN, RGN_DIFF, SetWindowRgn,
+    },
+    UI::Input::KeyboardAndMouse::EnableWindow,
+};
 use wry::{
-    NewWindowResponse, Rect, WebView, WebViewBuilder,
+    NewWindowResponse, Rect, WebView, WebViewBuilder, WebViewExtWindows,
     dpi::{PhysicalPosition, PhysicalSize},
 };
 
@@ -47,6 +54,8 @@ pub struct Reader {
     view: Option<WebView>,
     last_document: String,
     bounds: Option<Rect>,
+    cutouts: Vec<[i32; 4]>,
+    input_blocked: bool,
     visible: bool,
     failed: bool,
 }
@@ -61,8 +70,9 @@ impl Reader {
         frame: &eframe::Frame,
         ctx: &egui::Context,
         area: Option<(egui::Rect, &str)>,
+        overlays: &[egui::Rect],
     ) {
-        if let Err(err) = self.present(frame, ctx, area) {
+        if let Err(err) = self.present(frame, ctx, area, overlays) {
             self.view = None;
             self.failed = true;
             eprintln!("Vista HTML del README: {err}");
@@ -75,6 +85,7 @@ impl Reader {
         frame: &eframe::Frame,
         ctx: &egui::Context,
         area: Option<(egui::Rect, &str)>,
+        overlays: &[egui::Rect],
     ) -> wry::Result<()> {
         let Some((rect, html)) =
             area.filter(|(rect, _)| rect.width() > 10.0 && rect.height() > 10.0)
@@ -91,29 +102,27 @@ impl Reader {
             return Ok(());
         }
         let scale = ctx.pixels_per_point();
+        let position = PhysicalPosition::new(
+            (rect.min.x * scale).round() as i32,
+            (rect.min.y * scale).round() as i32,
+        );
+        let size = PhysicalSize::new(
+            (rect.width() * scale).round() as u32,
+            (rect.height() * scale).round() as u32,
+        );
         let bounds = Rect {
-            position: PhysicalPosition::new(
-                (rect.min.x * scale).round() as i32,
-                (rect.min.y * scale).round() as i32,
-            )
-            .into(),
-            size: PhysicalSize::new(
-                (rect.width() * scale).round() as u32,
-                (rect.height() * scale).round() as u32,
-            )
-            .into(),
+            position: position.into(),
+            size: size.into(),
         };
+        let bounds_changed = self.bounds != Some(bounds);
 
         if let Some(view) = &self.view {
-            if self.bounds != Some(bounds) {
+            if bounds_changed {
                 view.set_bounds(bounds)?;
             }
             if self.last_document != html {
                 view.load_html(html)?;
                 self.last_document = html.to_owned();
-            }
-            if !self.visible {
-                view.set_visible(true)?;
             }
         } else {
             let same_window = ctx.clone();
@@ -122,6 +131,7 @@ impl Reader {
                 .with_bounds(bounds)
                 .with_background_color((13, 21, 33, 255))
                 .with_focused(false)
+                .with_visible(false)
                 .with_incognito(true)
                 .with_javascript_disabled()
                 .with_navigation_handler(move |url| {
@@ -148,9 +158,87 @@ impl Reader {
             self.view = Some(view);
         }
         self.bounds = Some(bounds);
-        self.visible = true;
+        let view = self.view.as_ref().expect("WebView present");
+        let blocked = !overlays.is_empty();
+        if blocked != self.input_blocked {
+            // Only disable the hosted browser, leaving the parent available to the dialog.
+            let _ = unsafe { EnableWindow(view.hwnd(), !blocked) };
+            self.input_blocked = blocked;
+        }
+        let mut cutouts: Vec<_> = overlays
+            .iter()
+            .filter_map(|rect| local_cutout(*rect, scale, position, size))
+            .collect();
+        cutouts.sort_unstable();
+        if cutouts != self.cutouts || (bounds_changed && !cutouts.is_empty()) {
+            if !clip_webview(view.hwnd(), size, &cutouts) {
+                // Keep the document loaded so closing the dialog restores its scroll position.
+                view.set_visible(false)?;
+                self.visible = false;
+                self.bounds = None;
+                return Ok(());
+            }
+            self.cutouts = cutouts;
+        }
+        if !self.visible {
+            view.set_visible(true)?;
+            self.visible = true;
+        }
         Ok(())
     }
+}
+
+fn local_cutout(
+    rect: egui::Rect,
+    scale: f32,
+    origin: PhysicalPosition<i32>,
+    size: PhysicalSize<u32>,
+) -> Option<[i32; 4]> {
+    let left = ((rect.min.x * scale).floor() as i32 - origin.x).clamp(0, size.width as i32);
+    let top = ((rect.min.y * scale).floor() as i32 - origin.y).clamp(0, size.height as i32);
+    let right = ((rect.max.x * scale).ceil() as i32 - origin.x).clamp(0, size.width as i32);
+    let bottom = ((rect.max.y * scale).ceil() as i32 - origin.y).clamp(0, size.height as i32);
+    (right > left && bottom > top).then_some([left, top, right, bottom])
+}
+
+struct Region(HRGN);
+
+impl Region {
+    fn new([left, top, right, bottom]: [i32; 4]) -> Option<Self> {
+        let handle = unsafe { CreateRectRgn(left, top, right, bottom) };
+        (!handle.is_invalid()).then(|| Self(handle))
+    }
+}
+
+impl Drop for Region {
+    fn drop(&mut self) {
+        let _ = unsafe { DeleteObject(HGDIOBJ(self.0.0)) };
+    }
+}
+
+fn clip_webview(hwnd: HWND, size: PhysicalSize<u32>, cutouts: &[[i32; 4]]) -> bool {
+    // A child HWND paints over egui. Leave the README alive and let the parent draw
+    // only the dialog rectangles above it.
+    if cutouts.is_empty() {
+        return unsafe { SetWindowRgn(hwnd, None, true) } != 0;
+    }
+    let Some(visible) = Region::new([0, 0, size.width as i32, size.height as i32]) else {
+        return false;
+    };
+    for &rect in cutouts {
+        let Some(hole) = Region::new(rect) else {
+            return false;
+        };
+        if unsafe { CombineRgn(Some(visible.0), Some(visible.0), Some(hole.0), RGN_DIFF) }.0 == 0 {
+            return false;
+        }
+    }
+    if unsafe { SetWindowRgn(hwnd, Some(visible.0), true) } == 0 {
+        return false;
+    }
+    // Windows owns the region after SetWindowRgn succeeds.
+    std::mem::forget(visible);
+    true
 }
 
 fn open_link(ctx: &egui::Context, url: &str) {
@@ -163,6 +251,19 @@ fn open_link(ctx: &egui::Context, url: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dialog_cutouts_are_clipped_to_the_readme_at_scaled_dpi() {
+        let origin = PhysicalPosition::new(400, 250);
+        let size = PhysicalSize::new(500, 300);
+        let rect = egui::Rect::from_min_max(egui::pos2(200.0, 160.0), egui::pos2(450.0, 300.0));
+        assert_eq!(
+            local_cutout(rect, 1.25, origin, size),
+            Some([0, 0, 163, 125])
+        );
+        let outside = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(100.0, 100.0));
+        assert_eq!(local_cutout(outside, 1.25, origin, size), None);
+    }
 
     #[test]
     fn preserves_readme_structure_but_filters_active_content() {
