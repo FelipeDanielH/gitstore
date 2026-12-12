@@ -7,6 +7,13 @@ mod recipe;
 mod ui;
 
 fn main() -> eframe::Result {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--version")
+    {
+        println!("Gitstore {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     let icon = eframe::egui::IconData {
         rgba: include_bytes!("../assets/gitstore-64.rgba").to_vec(),
         width: 64,

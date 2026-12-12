@@ -4,6 +4,13 @@
 
 Biblioteca de GitHub para clonar, actualizar y abrir proyectos locales. Los repositorios con un archivo `gitstore.toml` definen sus propios pasos de instalación, compilación y arranque.
 
+## Instalación
+
+Descarga el instalador de tu sistema desde [GitHub Releases](https://github.com/FelipeDanielH/gitstore/releases).
+
+- **Windows 10 y 11, x64.** Ejecuta `Gitstore-0.1.0-windows-x64-setup.exe`. El instalador crea el acceso del menú Inicio para tu usuario. Para conectar GitHub, instala [Git para Windows](https://git-scm.com/download/win) y [GitHub CLI](https://cli.github.com/) si aún no los tienes.
+- **Ubuntu 24.04, amd64.** Desde la carpeta de descarga, ejecuta `sudo apt install ./gitstore_0.1.0_amd64.deb`. APT instala las dependencias y Gitstore aparece en el menú de aplicaciones.
+
 ## Inicio rápido
 
 1. Abre Gitstore. Si GitHub CLI ya tiene una sesión, verás el catálogo. Si no, usa **Iniciar sesión** y autoriza en el navegador.

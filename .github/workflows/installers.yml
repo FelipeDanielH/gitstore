@@ -1,0 +1,84 @@
+name: Installers
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo +stable test --locked
+          cargo +stable build --release --locked
+          $metadata = cargo +stable metadata --locked --format-version 1 --no-deps | ConvertFrom-Json
+          $version = $metadata.packages[0].version
+          python packaging/notices.py x86_64-pc-windows-msvc
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
+          & $compiler "/DAppVersion=$version" 'packaging/windows/gitstore.iss'
+      - name: Install and uninstall on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Get-Item 'dist/*-windows-x64-setup.exe'
+          $result = Start-Process $installer.FullName -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait -WindowStyle Hidden
+          if ($result.ExitCode -ne 0) { throw "Installer returned $($result.ExitCode)" }
+          $folder = Join-Path $env:LOCALAPPDATA 'Programs/Gitstore'
+          $installed = Join-Path $folder 'gitstore.exe'
+          if ((Get-FileHash $installed).Hash -ne (Get-FileHash 'target/release/gitstore.exe').Hash) {
+            throw 'The installed executable differs from the release build'
+          }
+          $shortcut = Join-Path $env:APPDATA 'Microsoft/Windows/Start Menu/Programs/Gitstore/Gitstore.lnk'
+          if (-not (Test-Path $shortcut -PathType Leaf)) { throw 'Start menu shortcut is missing' }
+          $result = Start-Process $installed -ArgumentList '--version' -PassThru -Wait -WindowStyle Hidden
+          if ($result.ExitCode -ne 0) { throw "Gitstore returned $($result.ExitCode)" }
+          $uninstaller = Get-Item (Join-Path $folder 'unins*.exe')
+          $result = Start-Process $uninstaller.FullName -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait -WindowStyle Hidden
+          if ($result.ExitCode -ne 0 -or (Test-Path $installed) -or (Test-Path $shortcut)) { throw 'Uninstall failed' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gitstore-windows-x64
+          path: dist/*-windows-x64-setup.exe
+          if-no-files-found: error
+
+  ubuntu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build Ubuntu package
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y desktop-file-utils libxkbcommon-dev libwayland-dev libegl-dev xvfb
+          cargo +stable test --locked
+          cargo +stable build --release --locked
+          version=$(cargo +stable metadata --locked --format-version 1 --no-deps | python3 -c 'import json, sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+          python3 packaging/notices.py x86_64-unknown-linux-gnu
+          bash packaging/linux/build-deb.sh "$version"
+      - name: Install, open and remove on Ubuntu
+        run: |
+          sudo apt-get install -y ./dist/gitstore_*_amd64.deb
+          version=$(dpkg-query -W -f='${Version}' gitstore)
+          test "$(gitstore --version)" = "Gitstore $version"
+          test -s /usr/share/doc/gitstore/copyright
+          status=0
+          xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 timeout --kill-after=3s 6s gitstore || status=$?
+          test "$status" -eq 124
+          sudo apt-get remove -y gitstore
+          test ! -e /usr/bin/gitstore
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gitstore-ubuntu-amd64
+          path: dist/gitstore_*_amd64.deb
+          if-no-files-found: error

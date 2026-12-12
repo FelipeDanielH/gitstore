@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Gitstore
+Comment=Clone, update and run GitHub repositories
+Comment[es]=Clona, actualiza y ejecuta repositorios de GitHub
+Exec=gitstore
+Icon=gitstore
+Terminal=false
+Categories=Development;
